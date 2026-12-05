@@ -474,6 +474,10 @@ const (
 	settingJudgeAskTimeoutSecs   = "llm_judge_ask_timeout_seconds"
 	settingJudgeAskTimeoutAction = "llm_judge_ask_timeout_action"
 	settingJudgeMode             = "llm_judge_mode"
+	// SettingAutoApproveLowRisk settles an ask automatically when the
+	// deterministic risk score is low. Target-gate approvals never reach
+	// HandleAsk unmerged, so this setting cannot pin a target.
+	SettingAutoApproveLowRisk = "intercept_auto_approve_low_risk"
 )
 
 // Judge modes: closed asks the code-owned questions and decides in code;
@@ -503,6 +507,9 @@ type JudgeConfig struct {
 	FailAction        string `json:"fail_action"` // allow|ask|deny
 	AskTimeoutSeconds int    `json:"ask_timeout_seconds"`
 	AskTimeoutAction  string `json:"ask_timeout_action"` // allow|deny
+	// AutoApproveLowRisk is the global approval policy: an ask whose risk score
+	// is low is settled by the system instead of waiting for a human.
+	AutoApproveLowRisk bool `json:"auto_approve_low_risk"`
 }
 
 // judgeConfig reads the judge configuration from settings, applying defaults for
@@ -510,13 +517,14 @@ type JudgeConfig struct {
 // follows dwarfs a few KV reads, and freshness avoids a cache-invalidation path.
 func (i *Interceptor) judgeConfig() JudgeConfig {
 	c := JudgeConfig{
-		Enabled:           i.db.GetBool(settingJudgeEnabled, false),
-		Mode:              i.getSettingChoice(settingJudgeMode, JudgeModeClosed, JudgeModeClosed, JudgeModeFreeform),
-		ProfileID:         int64(i.getSettingInt(settingJudgeProfileID, 0)),
-		TimeoutSeconds:    i.getSettingInt(settingJudgeTimeoutSecs, defaultJudgeTimeoutSecs),
-		FailAction:        i.getSettingChoice(settingJudgeFailAction, defaultJudgeFailAction, "allow", "ask", "deny"),
-		AskTimeoutSeconds: i.getSettingInt(settingJudgeAskTimeoutSecs, defaultJudgeAskTimeoutSecs),
-		AskTimeoutAction:  i.getSettingChoice(settingJudgeAskTimeoutAction, defaultJudgeAskTimeoutAction, "allow", "deny"),
+		Enabled:            i.db.GetBool(settingJudgeEnabled, false),
+		Mode:               i.getSettingChoice(settingJudgeMode, JudgeModeClosed, JudgeModeClosed, JudgeModeFreeform),
+		ProfileID:          int64(i.getSettingInt(settingJudgeProfileID, 0)),
+		TimeoutSeconds:     i.getSettingInt(settingJudgeTimeoutSecs, defaultJudgeTimeoutSecs),
+		FailAction:         i.getSettingChoice(settingJudgeFailAction, defaultJudgeFailAction, "allow", "ask", "deny"),
+		AskTimeoutSeconds:  i.getSettingInt(settingJudgeAskTimeoutSecs, defaultJudgeAskTimeoutSecs),
+		AskTimeoutAction:   i.getSettingChoice(settingJudgeAskTimeoutAction, defaultJudgeAskTimeoutAction, "allow", "deny"),
+		AutoApproveLowRisk: i.db.GetBool(SettingAutoApproveLowRisk, false),
 	}
 	// Prompt: stored value if non-empty, else the built-in template.
 	if v, ok, _ := i.db.GetSetting(settingJudgePrompt); ok && strings.TrimSpace(v) != "" {
@@ -593,6 +601,9 @@ func (i *Interceptor) SetJudgeConfig(c JudgeConfig) error {
 		return err
 	}
 	if err := i.db.SetSetting(settingJudgeAskTimeoutAction, c.AskTimeoutAction); err != nil {
+		return err
+	}
+	if err := i.db.SetBool(SettingAutoApproveLowRisk, c.AutoApproveLowRisk); err != nil {
 		return err
 	}
 	return nil
@@ -945,6 +956,23 @@ func (i *Interceptor) HandleAsk(ctx context.Context, convID int64, dec Decision,
 	ruleID := dec.RuleID
 	taskID, agentName := taskInfoFromCtx(ctx)
 	taskEmit := taskEmitFromCtx(ctx)
+
+	if i.db != nil && i.db.GetBool(SettingAutoApproveLowRisk, false) {
+		if risk := ScoreRisk(toolName, input); risk.Level == "low" {
+			reason := strings.TrimSpace(dec.Message)
+			if reason == "" {
+				reason = "ask"
+			}
+			reason = fmt.Sprintf("%s [auto-approved: risk %s, score %d]", reason, risk.Level, risk.Score)
+			audit := auditFor(ctx, dec, input, "allowed")
+			id, err := i.db.CreateDecidedInterceptBy(ruleID, convID, taskID, agentName, toolName, input, "allowed", reason, "system", audit)
+			if err == nil {
+				i.bindResult(ctx, id, audit)
+				return true
+			}
+			slog.Warn("[intercept] auto-approve low risk: record decision", "err", err, "tool", toolName)
+		}
+	}
 
 	audit := auditFor(ctx, dec, input, "pending")
 	pendingID, err := i.db.CreateInterceptPending(ruleID, convID, taskID, agentName, toolName, input, dec.Message, audit)

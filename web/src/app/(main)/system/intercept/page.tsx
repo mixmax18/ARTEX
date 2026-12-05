@@ -249,6 +249,24 @@ function JudgeCard() {
         </div>
       </div>
 
+      {/* Global approval policy. Applies to every ask, not only model verdicts;
+          target-gate approvals are settled by the gate and never reach this path. */}
+      <Card>
+        <CardContent className="flex items-center justify-between gap-4 p-4">
+          <div className="min-w-0">
+            <p className="text-sm font-medium">{t("Auto-approve low-risk asks")}</p>
+            <p className="text-xs text-muted-foreground">
+              {t("Low-risk asks (score below 30) are allowed without waiting for a human. Target-gate approvals are never auto-approved.")}
+            </p>
+          </div>
+          <Switch
+            checked={cfg.auto_approve_low_risk}
+            disabled={loading}
+            onCheckedChange={(v) => patch({ auto_approve_low_risk: v })}
+          />
+        </CardContent>
+      </Card>
+
       {/* Approval token usage stats (global cumulative, independent of per-model configs) */}
       {cfg.enabled && usage && (
         <Card>

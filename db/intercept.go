@@ -149,6 +149,22 @@ func (d *DB) DecideInterceptPending(id int64, status string) error {
 // rule matches for observability — they don't block and need no user action, so unlike
 // CreateInterceptPending (which starts 'pending') this records the outcome directly.
 func (d *DB) CreateDecidedIntercept(ruleID, convID int64, taskID, agentName, toolName string, input []byte, status, reason string, audits ...*InterceptAudit) (int64, error) {
+	decidedBy := "model"
+	if ruleID != 0 {
+		decidedBy = "rule"
+	}
+	return d.CreateDecidedInterceptBy(ruleID, convID, taskID, agentName, toolName, input, status, reason, decidedBy, audits...)
+}
+
+// CreateDecidedInterceptBy is CreateDecidedIntercept with an explicit deciding
+// actor, so a system settle (for example a low-risk auto-approval) keeps its
+// own audit label instead of being attributed to the matching rule.
+func (d *DB) CreateDecidedInterceptBy(ruleID, convID int64, taskID, agentName, toolName string, input []byte, status, reason, decidedBy string, audits ...*InterceptAudit) (int64, error) {
+	switch decidedBy {
+	case "human", "rule", "model", "system":
+	default:
+		return 0, fmt.Errorf("decided_by must be human, rule, model or system, got %q", decidedBy)
+	}
 	raw := json.RawMessage(input)
 	if len(raw) == 0 {
 		raw = json.RawMessage("{}")
@@ -165,12 +181,6 @@ func (d *DB) CreateDecidedIntercept(ruleID, convID int64, taskID, agentName, too
 	var ruleIDPtr *int64
 	if ruleID != 0 {
 		ruleIDPtr = &ruleID
-	}
-	// Rows logged here were settled without a human: by the matching rule, or by
-	// the model judge when no rule owns the decision.
-	decidedBy := "model"
-	if ruleID != 0 {
-		decidedBy = "rule"
 	}
 	var id int64
 	err := d.QueryRow(`
