@@ -44,6 +44,8 @@ var noTargetTools = toolSet(
 	"ghidra_decompile", "ghidra_strings", "ghidra_attack_surface",
 	// the operator runs the command, not the platform
 	"ask_operator",
+	// the skill loader reads a name and prose arguments, it opens no connection
+	"Skill",
 	// recorded traffic
 	"traffic_search", "traffic_get", "traffic_blob", "traffic_messages",
 )
@@ -239,6 +241,11 @@ func (l *targetList) scan(s string) {
 			// A host that is not a name ($HOST, a glob) is what the shell or the
 			// client will make of it, which the gate cannot read.
 			if t, ok := NormalizeTarget(scheme + host); ok && (t.Kind != TargetDomain || validHostname(t.Host)) {
+				// A single-label reading is usually the shell-escaped prefix of a
+				// longer name (`https://www\.example\.com` also reads as `www`).
+				if t.Kind == TargetDomain && t.Host != "localhost" && !strings.Contains(t.Host, ".") {
+					continue
+				}
 				l.add(t)
 				found = true
 			}

@@ -116,6 +116,9 @@ func TestExtractTargets(t *testing.T) {
 		{"docker run -p 203.0.113.7:8080:80 img", []Target{{TargetIP, "203.0.113.7", 8080}}},
 		{"curl 203.0.113.7/2024/report", []Target{{TargetIP, "203.0.113.7", 0}}},
 		{"dig @198.51.100.53 x", []Target{{TargetIP, "198.51.100.53", 0}}},
+		// A single-label URL authority is the escaped prefix of a longer name,
+		// not a target of its own; localhost stays a target.
+		{`curl 'https://www\.permatabank\.com/([a-z]{2})/'`, []Target{{TargetDomain, "www.permatabank.com", 443}}},
 		// The authority of a URL reads differently quoted and unquoted: both readings are targets.
 		{`curl 'http://pinned.example;@evil.example/'`, []Target{{TargetDomain, "evil.example", 80}, {TargetDomain, "pinned.example", 80}}},
 		{`curl http://pinned.example\@evil.example/`, []Target{{TargetDomain, "evil.example", 80}, {TargetDomain, "pinned.example", 80}}},
@@ -168,6 +171,7 @@ func TestExtractTargets(t *testing.T) {
 		"echo 999.1.1.1 1.2.3 1.2.3.4.5",
 		"python3 -c 'print(a[::-1])'; g++ -std=c++17 x.cc && echo std::cout",
 		"cat ./src/main.go:42",
+		"curl https://www/",
 	} {
 		wantTargets(t, "Bash "+cmd, targetsOf("Bash", command(cmd)))
 	}
@@ -350,7 +354,7 @@ func TestExtractSkipsNoTargetTools(t *testing.T) {
 		"web_search", "Read", "Write", "Edit", "MultiEdit", "LS", "Glob", "Grep", "TodoWrite", "sleep",
 		"TaskOutput", "TaskStop", "TaskList",
 		"add_intent", "insert_assets", "report_finding", "record_fact", "add_task_scope", "graph_overview",
-		"spawn_task", "ask_operator", "traffic_search", "traffic_get", "traffic_blob", "traffic_messages",
+		"spawn_task", "ask_operator", "Skill", "traffic_search", "traffic_get", "traffic_blob", "traffic_messages",
 	} {
 		wantTargets(t, tool, targetsOf(tool, input))
 	}
