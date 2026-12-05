@@ -101,7 +101,11 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 				// The browser MCP drives the shared browser the operator can watch and
 				// take over, instead of a private headless one (sharedbrowser.go).
 				dial, shared := m, false
-				if agent.SandboxRequired() && (m.Transport == "" || m.Transport == "stdio") {
+				// The seeded browser MCP is the exception: when the panel-hosted
+				// shared browser is on, it is a platform service (rewritten to the
+				// authenticated CDP endpoint below), not an agent-controlled
+				// subprocess. The sandbox gate below still checks its target policy.
+				if agent.SandboxRequired() && (m.Transport == "" || m.Transport == "stdio") && !(browser != nil && isSharedBrowserMCP(m)) {
 					log.Printf("[sandbox] skipping local stdio MCP %q on panel (ARTEX_SANDBOX=required: panel never runs local agent subprocesses)", m.Name)
 					continue
 				}
@@ -114,6 +118,10 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 					dial, shared, revoke = prepareSharedBrowserMCP(ctx, browser, m, browserRunInfo, browserHolder)
 					if revoke != nil {
 						browserRevokes = append(browserRevokes, revoke)
+					}
+					if agent.SandboxRequired() && !shared {
+						log.Printf("[sandbox] skipping browser MCP %q: shared browser unavailable, refusing a private panel browser", m.Name)
+						continue
 					}
 					usedSharedBrowser = usedSharedBrowser || shared
 				}

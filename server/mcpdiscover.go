@@ -64,7 +64,10 @@ func sandboxBlocksStdioMCP(m *db.MCPServer) bool {
 // discoverAndCacheMCP connects to one MCP, lists its tools, and persists the tool
 // names to mcp_tools_cache so the UI shows them without a live connection.
 func (s *Server) discoverAndCacheMCP(ctx context.Context, m *db.MCPServer) error {
-	if sandboxBlocksStdioMCP(m) {
+	// The seeded browser MCP is allowed to run for discovery when the shared
+	// browser is enabled; it is a platform service, not an agent-controlled
+	// stdio server. The task-run path rewrites it to the shared CDP endpoint.
+	if sandboxBlocksStdioMCP(m) && !(s.sharedBrowserOn && isSharedBrowserMCP(m)) {
 		return fmt.Errorf("stdio MCP servers are not started on the panel while ARTEX_SANDBOX=required; use an HTTP/SSE MCP server or set ARTEX_SANDBOX=off")
 	}
 	cl, err := connectMCP(ctx, m, s.execPriv)
