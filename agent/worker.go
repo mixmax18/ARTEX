@@ -256,7 +256,12 @@ func proxyEnv(proxyAddr, caCert string) []string {
 		"ALL_PROXY=" + proxyAddr, "all_proxy=" + proxyAddr, // socks5 egress: curl reads only this
 		"NODE_USE_ENV_PROXY=1", // Node 24+: honor HTTP(S)_PROXY in built-in fetch/http
 	}
-	if caCert != "" {
+	// ARTEX_SANDBOX=required runs Bash in the worker, not the panel: the CA path
+	// is panel-local and not mounted there, while the worker's own egress proxy
+	// is a plain CONNECT forwarder that keeps the target's real certificate. A
+	// CA var pointing at a missing file makes curl abort with error 77 before it
+	// connects, so omit these vars in sandbox mode.
+	if caCert != "" && !SandboxRequired() {
 		env = append(env,
 			"SSL_CERT_FILE="+caCert,
 			"CURL_CA_BUNDLE="+caCert,

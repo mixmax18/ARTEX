@@ -3,6 +3,8 @@ package agent
 import (
 	"strings"
 	"testing"
+
+	"github.com/Autumn-27/artex/sandbox"
 )
 
 func TestProxyEnvEmptyIsNil(t *testing.T) {
@@ -46,6 +48,24 @@ func TestProxyEnvInjectsCAWhenRecording(t *testing.T) {
 	for _, want := range []string{"SSL_CERT_FILE=", "CURL_CA_BUNDLE=", "REQUESTS_CA_BUNDLE=", "NODE_EXTRA_CA_CERTS="} {
 		if !has(want) {
 			t.Errorf("proxyEnv with CA missing %s: %v", want, env)
+		}
+	}
+}
+
+// In sandbox mode Bash runs in the worker, where the panel's CA path does not
+// exist and the egress proxy does not re-sign TLS. CA vars there only make curl
+// fail with error 77, so they must be omitted.
+func TestProxyEnvOmitsCACertInSandbox(t *testing.T) {
+	prev := CurrentSandboxExecutor()
+	SetSandboxExecutor(&SandboxExecutor{Mode: sandbox.ModeRequired})
+	t.Cleanup(func() { SetSandboxExecutor(prev) })
+
+	env := proxyEnv("http://127.0.0.1:8788", "/data/ca.pem")
+	for _, e := range env {
+		for _, caVar := range []string{"SSL_CERT_FILE=", "CURL_CA_BUNDLE=", "REQUESTS_CA_BUNDLE=", "GIT_SSL_CAINFO=", "NODE_EXTRA_CA_CERTS="} {
+			if strings.HasPrefix(e, caVar) {
+				t.Errorf("sandbox proxyEnv must not inject %s: %v", caVar, env)
+			}
 		}
 	}
 }
